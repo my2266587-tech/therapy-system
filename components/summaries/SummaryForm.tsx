@@ -57,6 +57,10 @@ export default function SummaryForm({ initial, onSave, onCancel }: Props) {
   // Set once the user picks a date herself — from then on picking a patient
   // links her session on THAT date and never moves the date elsewhere.
   const dateTouched = useRef(false);
+  // True while the date/hours were filled automatically from a calendar
+  // session — the form then says so loudly, so a summary written days later
+  // isn't silently filed under the wrong day (and the wrong monthly report).
+  const [autoLinked, setAutoLinked] = useState(false);
   const [form, setForm] = useState({
     patient_id:        initial?.patient_id         ?? '',
     session_id:        initial?.session_id         ?? '',
@@ -111,8 +115,13 @@ export default function SummaryForm({ initial, onSave, onCancel }: Props) {
       // New summary: link the patient's most recent session (up to now) that
       // has no summary yet, and take its date and hours from the calendar.
       // If she already chose a date, only a session on that date may be linked.
-      if (!isEdit) setForm(p => p.session_id ? p : withSession(p,
-        dateTouched.current ? findOnDate(list, p.date) : findLatestStarted(list)));
+      if (!isEdit && !dateTouched.current) {
+        const latest = findLatestStarted(list);
+        if (latest) setAutoLinked(true);
+        setForm(p => p.session_id ? p : withSession(p, latest));
+      } else if (!isEdit) {
+        setForm(p => p.session_id ? p : withSession(p, findOnDate(list, p.date)));
+      }
     });
   }, [form.patient_id, isEdit, initial?.id]);
 
@@ -120,15 +129,18 @@ export default function SummaryForm({ initial, onSave, onCancel }: Props) {
 
   function pickPatient(id: string) {
     setSessions([]);
+    setAutoLinked(false);
     setForm(p => ({ ...p, patient_id: id, session_id: '' }));
   }
 
   function pickSession(id: string) {
+    setAutoLinked(false);
     setForm(p => id ? withSession(p, sessions.find(s => s.id === id)) : { ...p, session_id: '' });
   }
 
   function pickDate(date: string) {
     dateTouched.current = true;
+    setAutoLinked(false);
     setForm(p => {
       const match = findOnDate(sessions, date);
       if (match) return withSession(p, match);
@@ -246,6 +258,18 @@ export default function SummaryForm({ initial, onSave, onCancel }: Props) {
     onSave();
   }
 
+  // Other past calendar sessions of this patient still without a summary —
+  // the summary may really belong to one of them, not to the latest.
+  const nowKey = `${today} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const otherOpen = autoLinked
+    ? sessions.filter(s => s.id !== form.session_id && !s.summarized && isHeld(s) && `${s.date} ${hhmm(s.start_time)}` <= nowKey)
+    : [];
+  const showDate = (d: string) => {
+    const [y, m, day] = d.split('-').map(Number);
+    const wd = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'][new Date(y, m - 1, day).getDay()];
+    return `יום ${wd}' ${day}.${m}.${y}`;
+  };
+
   const patientOptions = patients.map(p => ({ value: p.id, label: p.full_name }));
   const sessionOptions = (form.patient_id ? sessions : []).map(s => ({ value: s.id, label: `${s.date} ${hhmm(s.start_time)}–${hhmm(s.end_time)}${s.summarized ? ' · יש סיכום' : ''}` }));
 
@@ -314,6 +338,22 @@ export default function SummaryForm({ initial, onSave, onCancel }: Props) {
             <Field label="עד שעה" type="time" value={form.end_time} onChange={v => set('end_time', v)} />
           </div>
         </div>
+        {autoLinked && form.session_id && (
+          <div className="mt-3 bg-amber-50 border border-amber-300 text-amber-900 text-sm px-4 py-3 rounded-lg space-y-1">
+            <p>
+              <strong>שימי לב:</strong> התאריך והשעות נלקחו מהפגישה ביומן ב-<strong>{showDate(form.date)}</strong>{' '}
+              ({hhmm(form.start_time)}–{hhmm(form.end_time)}). הסיכום ייספר בדוח החודשי לפי התאריך הזה.
+            </p>
+            {otherOpen.length > 0 && (
+              <p>
+                יש עוד {otherOpen.length === 1 ? 'פגישה קודמת אחת' : `${otherOpen.length} פגישות קודמות`} בלי סיכום
+                ({otherOpen.slice(0, 3).map(s => showDate(s.date)).join(', ')}{otherOpen.length > 3 ? '...' : ''}).
+                אם הסיכום שייך לאחת מהן — בחרי אותה ב&quot;פגישה מקושרת&quot;.
+              </p>
+            )}
+            <p>אם הפגישה הייתה ביום אחר — שני את התאריך.</p>
+          </div>
+        )}
       </FormGroup>
 
       {attachmentSection}
