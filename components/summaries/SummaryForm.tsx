@@ -51,7 +51,12 @@ function calcDuration(start: string, end: string): number | null {
 interface Props { initial: SessionSummary | null; onSave: () => void; onCancel: () => void; }
 
 export default function SummaryForm({ initial, onSave, onCancel }: Props) {
-  const today = new Date().toISOString().slice(0, 10);
+  // Local calendar date (toISOString is UTC — before ~3am it gives yesterday).
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  // Set once the user picks a date herself — from then on picking a patient
+  // links her session on THAT date and never moves the date elsewhere.
+  const dateTouched = useRef(false);
   const [form, setForm] = useState({
     patient_id:        initial?.patient_id         ?? '',
     session_id:        initial?.session_id         ?? '',
@@ -105,7 +110,9 @@ export default function SummaryForm({ initial, onSave, onCancel }: Props) {
       setSessions(list);
       // New summary: link the patient's most recent session (up to now) that
       // has no summary yet, and take its date and hours from the calendar.
-      if (!isEdit) setForm(p => p.session_id ? p : withSession(p, findLatestStarted(list)));
+      // If she already chose a date, only a session on that date may be linked.
+      if (!isEdit) setForm(p => p.session_id ? p : withSession(p,
+        dateTouched.current ? findOnDate(list, p.date) : findLatestStarted(list)));
     });
   }, [form.patient_id, isEdit, initial?.id]);
 
@@ -121,6 +128,7 @@ export default function SummaryForm({ initial, onSave, onCancel }: Props) {
   }
 
   function pickDate(date: string) {
+    dateTouched.current = true;
     setForm(p => {
       const match = findOnDate(sessions, date);
       if (match) return withSession(p, match);
